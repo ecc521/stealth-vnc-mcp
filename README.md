@@ -1,39 +1,51 @@
-# OpenClaw Sandbox Controller (TypeScript)
+# Stealth VNC MCP
 
-This module provides "God-Mode" manipulation of the OpenClaw nested hypervisor (UTM/QEMU) purely from the macOS Host using QMP (QEMU Machine Protocol).
+This module provides a ubiquitous **Model Context Protocol (MCP)** server enabling autonomous AI models to directly pilot target OS environments visually and interactively using standard VNC/RFB graphical protocols.
 
-Because the controller talks directly to the virtual motherboard rather than software running *inside* the Guest OS, the Windows sandbox remains completely untainted. This defeats advanced WAF Canvas/Driver checks (e.g., Cloudflare Turnstile).
+Because the orchestration model bridges TCP packets directly into the native graphical payload over VNC ports, the target Sandbox environment perfectly preserves its airgap natively. The Sandbox physically receives biological pointing device interrupts functionally indistinguishable from genuine input, securing evasion against heavy enterprise WAFs (Canvas tracking, Fitts's Law timing, etc.).
 
-## Usage
+## Installation & Deployment Overview
+
+```bash
+# Clone the repository dynamically into your isolated Ubuntu Agent Container
+git clone <repository_url>
+npm install
+
+# Compile the TypeScripts natively!
+npm run build
+```
+
+## Running the MCP Server
+Standard LLM Orchestrator Agents (e.g. OpenClaw) interact natively with this plugin by managing Standard I/O processes sequentially.
+Since each target VM utilizes an exclusive VNC socket dynamically, instantiate an independent tool session inherently isolating failure loops: 
+
+```bash
+# Explicitly boot the server binding onto your target Sandbox VNC address via TCP
+node dist/mcp_server.js --host=192.168.1.100 --port=5900 --password=secret
+```
+
+### Architectural Sub-Components
+If you wish to use the native physical hooks directly in Node without MCP wrappers:
 ```typescript
-import { QMPClient } from './QMPClient';
-import { VMAgent } from './VMAgent';
-import { HumanStealth } from './HumanStealth';
+import { VNCClient } from './dist/VNCClient.js';
+import { VMAgent } from './dist/VMAgent.js';
+import { HumanStealth } from './dist/HumanStealth.js';
 
 (async () => {
-  const client = new QMPClient();
-  
-  // Listen for asynchronous VM lifecycle events
-  client.on('SHUTDOWN', () => console.log('VM Shutting down!'));
-  
-  await client.connect();
+    const client = new VNCClient();
+    await client.connect('127.0.0.1', 5900);
 
-  const agent = new VMAgent(client);
-  const stealth = new HumanStealth(agent);
+    const agent = new VMAgent(client);
+    const stealth = new HumanStealth(agent);
 
-  // Instantly type text (native QEMU speed)
-  await agent.typeText('Hello World!');
+    // Physically click the target via absolute coordinates natively dynamically tracking Fitts's Law 
+    await stealth.stealthMoveTo(300, 250);
+    await stealth.stealthClick('Left');
 
-  // Take an instant raw framebuffer screenshot directly into memory (uncompressed bypass)
-  const visionBuffer = await agent.takeScreenshot({ format: 'ppm', returnBuffer: true });
+    // Sweep downwards safely utilizing structural mechanical pauses
+    await stealth.stealthScrollMouse(20, 'down');
 
-  // Move mouse instantly via absolute positioning (Requires usb-tablet in VM)
-  await agent.mouseMoveAbsolute(500, 500);
-
-  // Defeat a Slider CAPTCHA using organic mathematical curves
-  await stealth.stealthDrag(300, 0, 25, 1.5);
-  
-  // You can also naturally hover
-  await stealth.stealthMouseMove(-100, 50, 20, 0.8);
+    // Extract Lossless PNG array bypassing structural local drive storage APIs!
+    const buffer = await agent.takeScreenshot(); 
 })();
 ```

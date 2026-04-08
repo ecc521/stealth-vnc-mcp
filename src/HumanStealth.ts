@@ -27,6 +27,12 @@ export class HumanStealth {
     );
   }
 
+  public async stealthMouseMoveAbsolute(targetX: number, targetY: number, targetWidth = 40): Promise<void> {
+    const dx = Math.round(targetX - this.agent.cursorX);
+    const dy = Math.round(targetY - this.agent.cursorY);
+    await this.stealthMouseMove(dx, dy, targetWidth);
+  }
+
   public async stealthMouseMove(dx: number, dy: number, targetWidth = 40): Promise<void> {
     const distance = Math.max(1, Math.sqrt(dx * dx + dy * dy));
     
@@ -71,6 +77,18 @@ export class HumanStealth {
 
         await this.sleep(baseIntervalMs * delayVariance);
     }
+  }
+
+  public async stealthMoveTo(targetX: number, targetY: number, targetWidth = 40): Promise<void> {
+    const dx = Math.round(targetX - this.agent.cursorX);
+    const dy = Math.round(targetY - this.agent.cursorY);
+    await this.stealthMouseMove(dx, dy, targetWidth);
+  }
+
+  public async stealthDragAbsolute(targetX: number, targetY: number, targetWidth = 40): Promise<void> {
+    const dx = Math.round(targetX - this.agent.cursorX);
+    const dy = Math.round(targetY - this.agent.cursorY);
+    await this.stealthDrag(dx, dy, targetWidth);
   }
 
   public async stealthDrag(dx: number, dy: number, targetWidth = 40): Promise<void> {

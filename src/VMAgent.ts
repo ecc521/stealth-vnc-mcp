@@ -1,128 +1,105 @@
-import * as fs from 'fs';
-import * as path from 'path';
-import * as os from 'os';
-import { QMPClient } from './QMPClient';
-
-export interface ScreenshotOptions {
-  filepath?: string;
-  format?: 'png' | 'ppm';
-  returnBuffer?: boolean;
-}
+import { VNCClient } from './VNCClient';
+import sharp from 'sharp';
 
 export class VMAgent {
-  private qmp: QMPClient;
-  private qkeyMap: Record<string, string> = {
-    ' ': 'spc', '\n': 'ret', '\r': 'ret', '\t': 'tab',
-    '-': 'minus', '=': 'equal', '[': 'bracket_left', ']': 'bracket_right',
-    ';': 'semicolon', "'": 'apostrophe', '`': 'grave_accent',
-    '\\': 'backslash', ',': 'comma', '.': 'dot', '/': 'slash',
-    'meta': 'meta_l', 'enter': 'ret'
-  };
+  private vnc: VNCClient;
+  
+  // VNC tracks pointer mathematically exactly via Absolute Space mappings. We natively track local cursor boundaries!
+  public cursorX = 512; 
+  public cursorY = 384;
+  
+  // RFB payload structurally maps to exactly 8 boolean registers internally natively representing the hardware switches.
+  private btnState: boolean[] = [false, false, false, false, false, false, false, false];
 
-  private vmName: string;
-
-  constructor(client: QMPClient, vmName: string = 'Windows OpenClaw') {
-    this.qmp = client;
-    this.vmName = vmName;
+  constructor(client: VNCClient) {
+    this.vnc = client;
   }
 
-  private charToQKeycode(char: string): string | null {
-    if (/^[a-z0-9]$/i.test(char)) return char.toLowerCase();
-    return this.qkeyMap[char] || null;
+  // Parses mathematical inputs functionally matching standard X11 Keysym physical registries
+  private getKeysym(char: string): number | null {
+    if (char.length === 1) {
+      return char.charCodeAt(0);
+    }
+    const special: Record<string, number> = {
+      'meta': 0xFFEB, // Super L (Windows Key)
+      'enter': 0xFF0D,
+      'space': 0x0020,
+      'backspace': 0xFF08,
+      'tab': 0xFF09,
+      'esc': 0xFF1B,
+      'shift': 0xFFE1
+    };
+    return special[char.toLowerCase()] || null;
   }
 
   public async mouseMove(dx: number, dy: number): Promise<void> {
-    await this.qmp.execute('input-send-event', { events: [
-      { type: 'rel', data: { axis: 'x', value: dx } },
-      { type: 'rel', data: { axis: 'y', value: dy } }
-    ]});
+    const dims = this.vnc.getScreenDimensions();
+    this.cursorX = Math.max(0, Math.min(dims.width - 1, this.cursorX + dx));
+    this.cursorY = Math.max(0, Math.min(dims.height - 1, this.cursorY + dy));
+
+    // The nodejs-rfb wrapper natively accepts variable argument destruction: (x, y, btn1, btn2, ..., btn8)
+    const args: any[] = [this.cursorX, this.cursorY, ...this.btnState];
+    // @ts-ignore
+    this.vnc.native.sendPointerEvent(...args);
+  }
+
+  public async mouseMoveAbsolute(targetX: number, targetY: number): Promise<void> {
+    const dx = Math.round(targetX - this.cursorX);
+    const dy = Math.round(targetY - this.cursorY);
+    await this.mouseMove(dx, dy);
   }
 
   public async mouseToggle(button = 'Left', down = true): Promise<void> {
-    await this.qmp.execute('input-send-event', { events: [
-      { type: 'btn', data: { button, down } }
-    ]});
+    const mappings: Record<string, number> = {
+      'Left': 0, 'Middle': 1, 'Right': 2,
+      'WheelUp': 3, 'WheelDown': 4
+    };
+    
+    const idx = mappings[button];
+    if (idx !== undefined) {
+      this.btnState[idx] = down;
+    }
+
+    const args: any[] = [this.cursorX, this.cursorY, ...this.btnState];
+    // @ts-ignore
+    this.vnc.native.sendPointerEvent(...args);
   }
 
   public async mouseClick(button = 'Left'): Promise<void> {
     await this.mouseToggle(button, true);
+    await new Promise(r => setTimeout(r, 10)); // tiny VNC physical debounce delay
     await this.mouseToggle(button, false);
   }
 
   public async keyboardTypeChar(char: string): Promise<void> {
-    const qkey = this.charToQKeycode(char);
-    if (!qkey) return;
+    const keysym = this.getKeysym(char);
+    if (!keysym) return;
 
-    const needsShift = /[A-Z!@#$%^&*()_+{}|:"<>?~]/.test(char);
-
-    if (needsShift) {
-      await this.qmp.execute('input-send-event', { events: [{ type: 'key', data: { key: { type: 'qcode', data: 'shift' }, down: true } }] });
-    }
-
-    await this.qmp.execute('input-send-event', { events: [{ type: 'key', data: { key: { type: 'qcode', data: qkey }, down: true } }] });
-    await this.qmp.execute('input-send-event', { events: [{ type: 'key', data: { key: { type: 'qcode', data: qkey }, down: false } }] });
-
-    if (needsShift) {
-      await this.qmp.execute('input-send-event', { events: [{ type: 'key', data: { key: { type: 'qcode', data: 'shift' }, down: false } }] });
-    }
+    this.vnc.native.sendKeyEvent(keysym, true);
+    await new Promise(r => setTimeout(r, 10));
+    this.vnc.native.sendKeyEvent(keysym, false);
   }
 
   public async typeText(text: string, delayMs: number = 80): Promise<void> {
     for (const char of text) {
       await this.keyboardTypeChar(char);
-      const delta = delayMs + (Math.random() * 40 - 20); // +/- 20ms jitter
+      const delta = delayMs + (Math.random() * 40 - 20); // +/- 20ms biological deviance
       await new Promise(r => setTimeout(r, Math.max(10, delta)));
     }
   }
 
   /**
-   * Captures the screen of the VM using QMP `screendump`.
-   * 
-   * @note App Sandbox unconditionally blocks mounting true abstract RAMDisks natively.
-   * If `returnBuffer` is enabled, this natively drops a Unix Named Pipe (FIFO) inside the permitted XPC Sandbox,
-   * fundamentally achieving true zero-disk in-memory transmission.
+   * Drops the absolute framebuffer frame directly via pure TCP queue buffer memory!
+   * Compresses via Native Sharp to Lossless PNG organically.
    */
-  public async takeScreenshot(options: ScreenshotOptions | string = {}): Promise<string | Buffer> {
-    const opts = typeof options === 'string' ? { filepath: options } : options;
-    const format = opts.format || (opts.filepath && opts.filepath.endsWith('.png') ? 'png' : 'ppm');
-    
-    // Sandbox Constraints: UTM delegates execution strictly to its QEMUHelper XPC Service! 
-    const sandboxTmp = path.join(os.homedir(), 'Library', 'Containers', 'com.utmapp.QEMUHelper', 'Data', 'tmp');
-    const baseDir = fs.existsSync(sandboxTmp) ? sandboxTmp : os.tmpdir();
+  public async takeScreenshot(): Promise<Buffer> {
+    const rawPixels = await this.vnc.getRawFramebuffer();
+    const dims = this.vnc.getScreenDimensions();
 
-    // FIFO Native Memory Buffer Routine
-    if (opts.returnBuffer) {
-      if (format !== 'ppm') throw new Error(`Named Pipes only natively support sequential uncompressed PPM streams. PNG compression will intentionally crash QEMU via ESPIPE.`);
-      const { execFileSync } = require('child_process');
-      const pipePath = path.join(baseDir, `screendump_${Date.now()}_${Math.random().toString(36).substring(7)}.pipe`);
-      
-      execFileSync('mkfifo', [pipePath]);
-      
-      const bufferPromise = new Promise<Buffer>((resolve, reject) => {
-        const chunks: Buffer[] = [];
-        const stream = fs.createReadStream(pipePath);
-        stream.on('data', c => chunks.push(c as Buffer));
-        stream.on('end', () => {
-          try { fs.unlinkSync(pipePath); } catch (e) {}
-          resolve(Buffer.concat(chunks));
-        });
-        stream.on('error', e => {
-          try { fs.unlinkSync(pipePath); } catch (err) {}
-          reject(e);
-        });
-      });
+    const pngBuffer = await sharp(rawPixels, {
+      raw: { width: dims.width, height: dims.height, channels: 4 } // VNC outputs raw RGBA mathematically
+    }).png().toBuffer();
 
-      // Synchronize QEMU dump structurally after pipe read begins inherently handling blocks natively
-      await this.qmp.execute('screendump', { filename: pipePath });
-      return bufferPromise;
-    }
-
-    // Standard Physical File Backup Routing
-    const filepath = opts.filepath || path.join(baseDir, `screendump_${Date.now()}_${Math.random().toString(36).substring(7)}.${format}`);
-    const args: any = { filename: filepath };
-    if (format === 'png') args.format = 'png';
-
-    await this.qmp.execute('screendump', args);
-    return filepath;
+    return pngBuffer;
   }
 }
